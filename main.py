@@ -1,79 +1,148 @@
-import gymnasium as gym
-import time
-import sys
-
-# Ensure gym_bullet_chess is importable
-# If you have installed the package via 'pip install -e .', this import works anywhere.
-try:
-    import gym_bullet_chess
-    from gym_bullet_chess.wrappers import RealTimeClock
-except ImportError:
-    print("Error: gym_bullet_chess not found.")
-    print("Please ensure you have installed the package using 'pip install -e .'")
-    sys.exit(1)
+import os
+import argparse
+import chess
+from bullet_chess_arena.arena import Arena
+from bullet_chess_arena.agents.random_agent import RandomAgent
+from bullet_chess_arena.agents.local_llm_agent import LocalLLMAgent
+from bullet_chess_arena.agents.vlm_agent import VLMAgent
+from bullet_chess_arena.agents.postech_api_agent import PostechAPIAgent
+from bullet_chess_arena.utils.config import (
+    DEFAULT_WHITE_MODEL,
+    DEFAULT_BLACK_MODEL,
+    VLM_MODEL,
+    MMPROJ_MODEL,
+)
 
 
 def main():
-    print("Initializing BulletChess-v0...")
+    parser = argparse.ArgumentParser(description="Bullet Chess Arena")
 
-    # 1. Initialize the environment
-    # We use render_mode="ansi" to print the board to the terminal
-    env = gym.make("BulletChess-v0", render_mode="ansi")
+    # White Config
+    parser.add_argument(
+        "--white",
+        type=str,
+        default="llm",
+        choices=["llm", "vlm", "random", "api"],
+        help="White agent type",
+    )
+    parser.add_argument(
+        "--white-model", type=str, default=None, help="Model path for White (LLM/VLM)"
+    )
+    parser.add_argument(
+        "--white-mmproj",
+        type=str,
+        default=MMPROJ_MODEL,
+        help="Projector path for White (VLM only)",
+    )
 
-    # 2. Wrap it with RealTimeClock
-    # This wrapper captures the time taken by 'env.step' calls (and overhead)
-    # and deducts it from the agent's game clock.
-    env = RealTimeClock(env)
+    # Black Config
+    parser.add_argument(
+        "--black",
+        type=str,
+        default="llm",
+        choices=["llm", "vlm", "random", "api"],
+        help="Black agent type",
+    )
+    parser.add_argument(
+        "--black-model", type=str, default=None, help="Model path for Black (LLM/VLM)"
+    )
+    parser.add_argument(
+        "--black-mmproj",
+        type=str,
+        default=MMPROJ_MODEL,
+        help="Projector path for Black (VLM only)",
+    )
 
-    # 3. Reset the environment
-    obs, info = env.reset()
+    # API Config
+    parser.add_argument(
+        "--api-key",
+        type=str,
+        default=None,
+        help="API Key for Postech API Agent (overrides env var)",
+    )
 
-    # Helper to decode time from state vector (indices 6 and 7)
-    # State indices: 6=WhiteTime, 7=BlackTime (Normalized 0-1, where 1=60s)
-    initial_white_time = obs["state"][6] * 60.0
-    print(f"Game Started. Initial White Time: {initial_white_time:.1f}s")
+    # Time Control
+    parser.add_argument(
+        "--time",
+        type=float,
+        default=1.0,
+        help="Initial time in minutes (default 1.0 = 60s)",
+    )
+    parser.add_argument(
+        "--increment", type=float, default=0.0, help="Increment in seconds per move"
+    )
 
-    done = False
-    step_count = 0
-    total_reward = 0.0
+    args = parser.parse_args()
 
-    while not done:
-        step_count += 1
+    def resolve_model_path(agent_type, user_path, is_white):
+        # If user specified a path, use it
+        if user_path:
+            return user_path
 
-        # --- AGENT LOGIC ---
-        # Simulate some "thinking" time (e.g., 0.05s)
-        # In a real scenario, this would be your model inference time.
-        time.sleep(0.05)
+        # Otherwise, pick intelligent default
+        if agent_type == "vlm":
+            return VLM_MODEL
+        elif agent_type == "llm":
+            if is_white:
+                return DEFAULT_WHITE_MODEL
+            else:
+                return DEFAULT_BLACK_MODEL
+        return None
 
-        # For this demo, we pick a random action
-        action = env.action_space.sample()
-        # -------------------
+    def create_agent(agent_type, color, name, model_path, mmproj_path=None):
+        if agent_type == "random":
+            return RandomAgent(color, name)
 
-        # Step the environment
-        obs, reward, terminated, truncated, info = env.step(action)
+        elif agent_type == "api":
+            # API Agent doesn't need model_path, but needs API key
+            api_key = args.api_key or os.environ.get("POSTECH_API_KEY")
+            if not api_key:
+                print(
+                    f"ERROR: API Key not found for {name}. Set --api-key or POSTECH_API_KEY env var."
+                )
+                return RandomAgent(color, f"{name}-Fallback")
+            return PostechAPIAgent(color, name, api_key=api_key)
 
-        done = terminated or truncated
-        total_reward += reward
+        elif agent_type == "llm":
+            if not os.path.exists(model_path):
+                print(f"WARNING: Model {model_path} not found. Using Random.")
+                return RandomAgent(color, f"{name}-Fallback")
+            return LocalLLMAgent(color, name, model_path)
 
-        white_time = obs["state"][6] * 60.0
-        black_time = obs["state"][7] * 60.0
+        elif agent_type == "vlm":
+            if not os.path.exists(model_path) or (
+                mmproj_path and not os.path.exists(mmproj_path)
+            ):
+                print(f"WARNING: VLM Model/Projector not found. Using Random.")
+                return RandomAgent(color, f"{name}-Fallback")
+            return VLMAgent(color, name, model_path, mmproj_path)
 
-        # Print progress
-        print(
-            f"Move {step_count}: Reward={reward} | W_Time={white_time:.2f}s | B_Time={black_time:.2f}s"
-        )
+    # Resolve paths
+    white_path = resolve_model_path(args.white, args.white_model, is_white=True)
+    black_path = resolve_model_path(args.black, args.black_model, is_white=False)
 
-        # Render board occasionally
-        if step_count % 5 == 0:
-            print("\n" + env.render())
-            print("-" * 20)
+    white_agent = create_agent(
+        args.white, chess.WHITE, "White", white_path, args.white_mmproj
+    )
+    black_agent = create_agent(
+        args.black, chess.BLACK, "Black", black_path, args.black_mmproj
+    )
 
-    print(f"\nGame Over!")
-    print(f"Total Steps: {step_count}")
-    print(f"Final Reward: {total_reward}")
-    print(f"Info: {info}")
+    # Enable visual capture if any agent is VLM
+    capture_visual = args.white == "vlm" or args.black == "vlm"
 
-    env.close()
+    # Convert minutes to seconds
+    time_limit_sec = args.time * 60.0
+
+    arena = Arena(
+        white_agent,
+        black_agent,
+        capture_visual=capture_visual,
+        time_limit=time_limit_sec,
+        increment=args.increment,
+    )
+    arena.run_match()
+    arena.save_transcript()
 
 
 if __name__ == "__main__":
