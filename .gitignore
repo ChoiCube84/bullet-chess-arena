@@ -206,6 +206,7 @@ cython_debug/
 match_*.json
 *.mp4
 transcript*.json
+data/
 models/
 assets/
 temp_*.jpg

@@ -5,6 +5,11 @@ import chess
 import cv2
 import numpy as np
 
+try:
+    import gym_bullet_chess
+except ImportError:
+    gym_bullet_chess = None
+
 # Set headless mode before importing pygame
 if os.environ.get("SDL_VIDEODRIVER") is None:
     os.environ["SDL_VIDEODRIVER"] = "dummy"
@@ -32,8 +37,33 @@ class VideoRenderer:
     def __init__(self, transcript_file, output_file="replay.mp4"):
         pygame.init()
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
-        self.font = pygame.font.SysFont("Consolas", 18)
-        self.large_font = pygame.font.SysFont("Consolas", 28)
+
+        # Try to find a Unicode-compatible font (e.g. for Korean)
+        font_names = pygame.font.get_fonts()
+        unicode_font = "arial"  # Default fallback
+
+        # Priority list for fonts that support CJK/Unicode well
+        preferences = [
+            "notosanscjk",
+            "malgungothic",
+            "applegothic",
+            "nanumgothic",
+            "arialunicode",
+            "dejavusans",
+        ]
+
+        for pref in preferences:
+            for f in font_names:
+                if pref in f.lower():
+                    unicode_font = f
+                    break
+            if unicode_font != "arial":
+                break
+
+        print(f"Using font: {unicode_font}")
+        self.font = pygame.font.SysFont(unicode_font, 18)
+        # Large font for pieces remains standard or symbol specific if needed
+        self.large_font = pygame.font.SysFont(unicode_font, 28)
 
         self.piece_images = {}
         self.load_assets()
@@ -71,13 +101,18 @@ class VideoRenderer:
             "q": "bQ",
             "k": "bK",
         }
-        asset_dir = "gym_bullet_chess/assets"
+        asset_dir = None
+        if gym_bullet_chess is not None:
+            asset_dir = os.path.join(
+                os.path.dirname(gym_bullet_chess.__file__), "assets"
+            )
+
+        # Fallback to repo assets folder (may not be cburnett).
+        if not asset_dir or not os.path.isdir(asset_dir):
+            asset_dir = os.path.join("assets", "pieces")
 
         for symbol, filename in pieces.items():
             path = os.path.join(asset_dir, f"{filename}.png")
-            if not os.path.exists(path):
-                # Fallback to local assets folder
-                path = os.path.join("assets/pieces", f"{filename}.png")
 
             if os.path.exists(path):
                 img = pygame.image.load(path)
@@ -199,8 +234,12 @@ class VideoRenderer:
         codecs = ["mp4v", "avc1", "XVID"]
         out = None
 
+        fourcc_fn = getattr(cv2, "VideoWriter_fourcc", None)
+        if fourcc_fn is None:
+            fourcc_fn = cv2.VideoWriter.fourcc
+
         for codec in codecs:
-            fourcc = cv2.VideoWriter_fourcc(*codec)
+            fourcc = fourcc_fn(*codec)
             temp_out = cv2.VideoWriter(
                 self.output_file, fourcc, FPS, (WINDOW_WIDTH, WINDOW_HEIGHT)
             )
@@ -269,6 +308,12 @@ class VideoRenderer:
 
 
 if __name__ == "__main__":
-    target = sys.argv[1] if len(sys.argv) > 1 else "match_transcript.json"
-    renderer = VideoRenderer(target, "match_replay.mp4")
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("transcript", help="Path to transcript JSON")
+    parser.add_argument("--output", default="match_replay.mp4", help="Output MP4 path")
+    args = parser.parse_args()
+
+    renderer = VideoRenderer(args.transcript, args.output)
     renderer.render()

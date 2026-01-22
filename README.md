@@ -1,156 +1,118 @@
-# gym-bullet-chess
+# Bullet Chess Arena
 
-A Gymnasium-compatible bullet chess environment for reinforcement learning research under real-time decision constraints.
+A robust benchmarking platform for LLM-based chess agents under real-time constraints. This project allows you to pit various Large Language Models (LLMs) against each other in **Bullet Chess** (e.g., 1+0, 10+0) to evaluate not just their move quality, but their ability to manage time and reason efficiently.
 
-This environment models **bullet-style chess**, where agents must trade off move quality against limited decision time. Unlike standard chess environments, `gym-bullet-chess` explicitly includes time management as part of the state space and termination criteria.
+This repository uses the [gym-bullet-chess](https://github.com/ChoiCube84/gym-bullet-chess) environment.
 
-This project is open-source, research-oriented, and not affiliated with any online chess platform.
+## Features
 
----
+*   **Round-Robin League**: Automated tournament system where every agent plays every other agent.
+*   **Diverse Agent Support**:
+    *   **Local LLMs**: Llama-3, Qwen-2.5, etc. (via `llama-cpp-python`).
+    *   **Specialized Models**: ChessGPT-3B (GGUF).
+    *   **APIs**: OpenAI (GPT-4/5), Anthropic (Claude-3), Google (Gemini-Pro) via Postech API.
+    *   **Vision Models (VLM)**: LLaVA (sees the board image).
+*   **Time Management**: Agents must track their own clock. If they think too long, they lose on time.
+*   **Video Replays**: Automatically generates MP4 videos of every match, visualizing the board, clock, and the agent's internal "thought" process.
+*   **ELO Rating**: Tracks and updates ELO ratings across tournament rounds.
 
 ## Installation
 
-Clone the repository and install in editable mode:
+1.  **Clone and Setup Environment**:
+    ```bash
+    git clone https://github.com/ChoiCube84/bullet-chess-arena.git
+    cd bullet-chess-arena
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    ```
 
-```bash
-git clone https://github.com/ChoiCube84/gym-bullet-chess.git
-cd gym-bullet-chess
-pip install -e .
+2.  **Download Models & Assets**:
+    Use the utility script to download necessary GGUF models and board assets.
+    ```bash
+    # Download everything (Assets + ChessGPT + Local LLMs + VLMs)
+    python download_all.py --all
+
+    # Or download specific components
+    python download_all.py --assets      # Board images (Required for video/VLM)
+    python download_all.py --chessgpt    # ChessGPT-3B
+    ```
+
+## Configuration
+
+Define your agents in `agents.json`. The system auto-generates a default one if missing.
+
+**Example `agents.json`**:
+```json
+{
+  "RandomBot": {
+    "type": "random"
+  },
+  "ChessGPT-3B": {
+    "type": "chessgpt",
+    "model_id": "models/chessgpt-chat-v1.Q4_K.gguf",
+    "device": "cpu"
+  },
+  "Llama-3.2-Hybrid": {
+    "type": "llm",
+    "model": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+    "prompt_mode": "hybrid", 
+    "context_window": 4096
+  },
+  "Gemini-Pro-3": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gemini"
+  }
+}
 ```
 
----
+**Prompt Modes** (for Local/API LLMs):
+*   `"default"`: Standard ReAct prompt ("Reason first...").
+*   `"fen"`: Only provides the FEN string.
+*   `"ascii"`: Provides an ASCII representation of the board.
+*   `"hybrid"`: Provides both FEN and ASCII board.
 
 ## Usage
 
-### Basic Usage (1+0 Bullet)
+### Run a Tournament (League)
 
-```python
-import gymnasium as gym
-import gym_bullet_chess  # registers the environment
+Run a round-robin league where every defined agent plays every other agent.
 
-env = gym.make("BulletChess-v0")
-obs, info = env.reset()
-
-done = False
-while not done:
-    # Random action
-    action = env.action_space.sample()
-    
-    # Step returns standard Gymnasium tuple
-    obs, reward, terminated, truncated, info = env.step(action)
-    
-    done = terminated or truncated
-
-env.close()
+```bash
+# Run 10 rounds (each pair plays 20 games), 10-minute time control, with video recording
+export POSTECH_API_KEY="your_key_here"  # If using API agents
+python run_tournament.py --rounds 10 --time 10.0 --video
 ```
 
-### Custom Time Controls (e.g., 3+2 Blitz)
+**Arguments**:
+*   `--rounds N`: Number of full league cycles.
+*   `--time N`: Time control in minutes (default: 1.0).
+*   `--video`: Enable MP4 video generation for all matches.
+*   `--keep-ratings`: Don't reset ELO ratings (continue from previous run).
+*   `--leaderboard`: Show current standings and exit.
 
-You can configure the initial time and increment using `time_limit` (seconds) and `increment` (seconds).
+### Run a Single Match (CLI)
 
-```python
-# 3 minutes initial time + 2 seconds increment per move
-env = gym.make("BulletChess-v0", time_limit=180.0, increment=2.0)
+For quick testing or specific matchups without the tournament overhead.
+
+```bash
+# ChessGPT (White) vs Random (Black)
+python main.py --white chessgpt --black random --time 1.0
+
+# API Agent vs Local LLM
+python main.py --white api --white-api-model gpt --black llm --black-model "Llama-3.2-..."
 ```
 
-### Visual Observations (VLM Support)
+## Output
 
-For Vision-Language Models (VLMs), you can enable visual observations. This returns a 512x512 RGB image of the board.
-
-```python
-env = gym.make("BulletChess-v0", capture_visual=True)
-obs, info = env.reset()
-
-# Access the image (Height, Width, 3)
-board_image = obs["board_img"] 
-```
-
-**Note:** In self-play mode, the board automatically flips perspective (180°) when it is Black's turn, ensuring the agent always sees the board from its own perspective.
-
-### Self-Play Mode
-
-You can enable self-play mode to control both White and Black pieces. This disables the automatic random opponent.
-
-```python
-# Enable self-play at initialization
-env = gym.make("BulletChess-v0", self_play=True)
-
-obs, info = env.reset()
-
-# Play a move for White
-obs, reward, terminated, truncated, info = env.step(white_action)
-
-if not terminated:
-    # Play a move for Black (Observation will be FLIPPED for Black's perspective)
-    obs, reward, terminated, truncated, info = env.step(black_action)
-```
-
-### Real-Time Constraints
-
-To properly simulate bullet chess, you should use the `RealTimeClock` wrapper. This wrapper measures the time your agent takes to compute an action and deducts it from the in-game clock.
-
-```python
-from gym_bullet_chess.wrappers import RealTimeClock
-
-# 1. Create environment
-env = gym.make("BulletChess-v0")
-
-# 2. Wrap it to enforce real-time constraints
-env = RealTimeClock(env)
-
-obs, info = env.reset()
-
-# If this loop takes 5 seconds of wall-clock time, 
-# 5 seconds are removed from the agent's game clock.
-obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
-```
-
----
-
-## Environment Details
-
-### Observation Space
-
-The observation is a `Dict` space.
-
-| Key | Shape | Type | Description |
-|-----|-------|------|-------------|
-| `board` | `(8, 8, 12)` | `float32` | 8x8 spatial representation (One-Hot per piece type). |
-| `state` | `(8,)` | `float32` | Global state vector containing flags and time info. |
-| `board_img` | `(512, 512, 3)` | `uint8` | **(Optional)** RGB image of the board if `capture_visual=True`. |
-
-**State Vector Layout:**
-- Index 0: **Turn** (1.0 = White, 0.0 = Black)
-- Index 1-4: **Castling Rights** (White King/Queen, Black King/Queen)
-- Index 5: **En Passant** (1.0 if available)
-- Index 6: **White Time** (Normalized: `current / time_limit`. Can be > 1.0 with increment)
-- Index 7: **Black Time** (Normalized: `current / time_limit`. Can be > 1.0 with increment)
-
-### Action Space
-
-The action space is `Discrete(4096)`. 
-Each integer action represents a move `from_square * 64 + to_square` (0-63 indexing).
-Pawn promotion is automatically handled (promotes to Queen).
-
-### Reward Function
-
-| Event | Reward | Description |
-|-------|--------|-------------|
-| **Win** | `+1.0` | Checkmate or Opponent Timeout |
-| **Loss** | `-1.0` | Checkmated or Agent Timeout |
-| **Draw** | `0.0` | Stalemate, repetition, insufficient material |
-| **Illegal**| `-10.0`| Attempting a pseudo-legal or invalid move. |
-
-In **Self-Play**, the reward is always relative to the agent who **just moved**. If Black moves and Checkmates White, the reward returned is `+1.0` (Black Wins).
-
-### Assets & Credits
-
-The chess piece images used for visual observations are created by **Colin M.L. Burnett**.
-- **Source:** Wikimedia Commons
-- **License:** [Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0)](https://creativecommons.org/licenses/by-sa/3.0/)
-
----
+*   **`data/history.jsonl`**: Log of all match results.
+*   **`data/ratings.json`**: Current ELO ratings and stats.
+*   **`data/videos/`**: MP4 replays of matches.
+*   **`match_*.json`**: Detailed transcripts of the most recent matches (saved in root or data dir).
 
 ## License
 
-This project uses `python-chess` (GPL-3.0) and is therefore released under the **GNU General Public License v3.0**.
+GNU General Public License v3.0 (GPL-3.0). See `LICENSE` file.
+
+This project relies on `python-chess` and `gym-bullet-chess`, which are GPL-licensed.

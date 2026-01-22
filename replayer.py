@@ -165,8 +165,12 @@ class ChessReplayer:
 
         if self.current_log:
             agent_name = self.current_log["agent"]
-            time_left = self.current_log["time_remaining_before"]
-            duration = self.current_log["think_duration"]
+            time_left = self.current_log.get(
+                "time_remaining_before", self.current_log.get("time_remaining", 0.0)
+            )
+            duration = self.current_log.get(
+                "think_duration", self.current_log.get("duration", 0.0)
+            )
             move_num = self.current_log["move_number"]
             color_txt = self.current_log["color"]
 
@@ -303,14 +307,18 @@ class ChessReplayer:
                 self.thinking_progress = min(1.0, elapsed_sec / total_duration)
 
                 # Stream Text
-                full_text = self.current_log["thought_process"]
+                full_text = self.current_log.get("thought_process")
+                if not full_text:
+                    full_text = self.current_log.get("thought", "")
                 chars_to_show = int(len(full_text) * self.thinking_progress)
                 self.displayed_thought = full_text[:chars_to_show]
 
                 # Finish move?
                 if elapsed_sec >= total_duration:
                     # Apply move
-                    move_uci = self.current_log["move"]
+                    move_uci = self.current_log.get(
+                        "move", self.current_log.get("action", "0000")
+                    )
                     try:
                         self.board.push_uci(move_uci)
                     except:

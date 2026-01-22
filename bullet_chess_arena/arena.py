@@ -24,6 +24,7 @@ class Arena:
         self.time_limit = time_limit
         self.increment = increment
         self.transcript = []
+        self.match_result = {}
 
     def run_match(self):
         # Validate time to prevent ZeroDivisionError
@@ -49,6 +50,9 @@ class Arena:
         move_count = 0
         total_reward = 0.0
 
+        # Limit moves to prevent infinite games
+        MAX_MOVES = 150
+
         print(f"=== MATCH START ===")
         print(f"White: {self.white_agent.name}")
         print(f"Black: {self.black_agent.name}")
@@ -56,7 +60,7 @@ class Arena:
         print("===================")
 
         try:
-            while not done:
+            while not done and move_count < MAX_MOVES:
                 move_count += 1
                 is_white = board.turn == chess.WHITE
                 current_agent = self.white_agent if is_white else self.black_agent
@@ -76,6 +80,17 @@ class Arena:
                     board, time_rem, board_img=board_img
                 )
                 think_duration = time.perf_counter() - think_start
+
+                # Deduct latency credit if applicable (e.g. API retries)
+                if hasattr(current_agent, "last_latency_credit"):
+                    credit = current_agent.last_latency_credit
+                    if credit > 0:
+                        print(f"  -> Crediting {credit:.3f}s for API latency/retry.")
+                        think_duration -= credit
+                        if think_duration < 0:
+                            think_duration = 0.0
+                    # Reset credit
+                    current_agent.last_latency_credit = 0.0
                 # ---------------------------
 
                 print(
@@ -84,18 +99,8 @@ class Arena:
                 print(f"Time Left: {time_rem:.2f}s | Think: {think_duration:.3f}s")
                 print(f"Thought: {thought}")
 
-                self.transcript.append(
-                    {
-                        "move_number": move_count,
-                        "color": "White" if is_white else "Black",
-                        "agent": current_agent.name,
-                        "fen": board.fen(),
-                        "time_remaining": time_rem,
-                        "action": move_uci,
-                        "thought": thought,
-                        "duration": think_duration,
-                    }
-                )
+                fen_before = board.fen()
+                proposed_move_uci = move_uci
 
                 # Move Validation & Application
                 try:
@@ -147,13 +152,38 @@ class Arena:
                 if self.render_mode == "ansi":
                     print(env.render())
 
+                # Record transcript AFTER we finalize the move we actually played.
+                entry = {
+                    "move_number": move_count,
+                    "color": "White" if is_white else "Black",
+                    "agent": current_agent.name,
+                    "fen": fen_before,
+                    "time_remaining": time_rem,
+                    "action": move_uci,
+                    "thought": thought,
+                    "duration": think_duration,
+                }
+                entry["fen_after"] = board.fen()
+                if proposed_move_uci != move_uci:
+                    entry["proposed_action"] = proposed_move_uci
+                self.transcript.append(entry)
+
                 done = terminated or truncated
                 total_reward += reward
+
+            # Check for adjudication if max moves reached
+            if move_count >= MAX_MOVES and not done:
+                print(f"\n=== ADJUDICATION: Draw by {MAX_MOVES} move rule ===")
+                total_reward = 0.5  # Draw
+                info = {"result": "1/2-1/2", "reason": "adjudication_max_moves"}
+                done = True
 
             print(f"\n=== GAME OVER ===")
             print(f"Result: {info.get('result', 'Unknown')}")
             print(f"Reason: {info.get('reason', 'Unknown')}")
             print(f"Final Reward (White perspective): {total_reward}")
+
+            self.match_result = info
 
         finally:
             env.close()

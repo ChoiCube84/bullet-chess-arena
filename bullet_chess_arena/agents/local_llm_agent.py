@@ -15,9 +15,16 @@ from .base import Agent
 
 class LocalLLMAgent(Agent):
     def __init__(
-        self, color: chess.Color, name: str, model_path: str, context_window: int = 4096
+        self,
+        color: chess.Color,
+        name: str,
+        model_path: str,
+        context_window: int = 4096,
+        prompt_mode: str = "hybrid",
     ):
         super().__init__(color, name)
+
+        self.prompt_mode = prompt_mode
 
         if Llama is None:
             raise ImportError("llama-cpp-python is not installed.")
@@ -72,10 +79,80 @@ class LocalLLMAgent(Agent):
 
         return thought, move_uci
 
+    def cleanup(self):
+        """Clean up memory resources."""
+        if hasattr(self, "llm"):
+            del self.llm
+            import gc
+
+            gc.collect()
+
     def _construct_prompt(self, fen, legal_moves, time_limit, time_status):
         legal_moves_str = ", ".join(legal_moves)
 
-        return f"""<|im_start|>system
+        # Base templates for different modes
+        if self.prompt_mode == "fen":
+            # FEN Only
+            return f"""<|im_start|>system
+You are a Chess Engine.
+FEN: {fen}
+Legal Moves: {legal_moves_str}
+Goal: Win.
+Output format:
+Thought: ...
+Action: move_uci
+<|im_end|>
+<|im_start|>user
+Your move?
+<|im_end|>
+<|im_start|>assistant
+Thought:"""
+
+        elif self.prompt_mode == "ascii":
+            # ASCII Only (requires board object, but this method only gets fen string.
+            # I will re-create board from fen here as I did in API agent)
+            board = chess.Board(fen)
+            ascii_board = str(board)
+            return f"""<|im_start|>system
+You are a Chess Engine.
+Board:
+{ascii_board}
+Legal Moves: {legal_moves_str}
+Goal: Win.
+Output format:
+Thought: ...
+Action: move_uci
+<|im_end|>
+<|im_start|>user
+Your move?
+<|im_end|>
+<|im_start|>assistant
+Thought:"""
+
+        elif self.prompt_mode == "hybrid":
+            # Hybrid (FEN + ASCII) - Default
+            board = chess.Board(fen)
+            ascii_board = str(board)
+            return f"""<|im_start|>system
+You are a Chess Engine.
+FEN: {fen}
+Board:
+{ascii_board}
+Legal Moves: {legal_moves_str}
+Goal: Win.
+Output format:
+Thought: ...
+Action: move_uci
+<|im_end|>
+<|im_start|>user
+Your move?
+<|im_end|>
+<|im_start|>assistant
+Thought:"""
+
+        else:
+            # Legacy/Default "ReAct" style
+            return f"""<|im_start|>system
 You are a Chess Grandmaster engine playing Bullet Chess (1 min).
 Time Remaining: {time_limit:.1f}s ({time_status}).
 
@@ -130,7 +207,7 @@ Thought:"""
                 .replace("+", "")
                 .replace("#", "")
             )
-            
+
             # Handle equality sign for promotion (e.g. e7e8=q -> e7e8q)
             clean_candidate = clean_candidate.replace("=", "")
 

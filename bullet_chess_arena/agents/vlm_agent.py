@@ -71,6 +71,14 @@ class VLMAgent(Agent):
                 verbose=False,
             )
 
+    def cleanup(self):
+        """Clean up memory resources."""
+        if hasattr(self, "llm"):
+            del self.llm
+            import gc
+
+            gc.collect()
+
     def think(
         self,
         board: chess.Board,

@@ -6,6 +6,7 @@ from bullet_chess_arena.agents.random_agent import RandomAgent
 from bullet_chess_arena.agents.local_llm_agent import LocalLLMAgent
 from bullet_chess_arena.agents.vlm_agent import VLMAgent
 from bullet_chess_arena.agents.postech_api_agent import PostechAPIAgent
+from bullet_chess_arena.agents.chessgpt_agent import ChessGPTAgent
 from bullet_chess_arena.utils.config import (
     DEFAULT_WHITE_MODEL,
     DEFAULT_BLACK_MODEL,
@@ -22,7 +23,7 @@ def main():
         "--white",
         type=str,
         default="llm",
-        choices=["llm", "vlm", "random", "api"],
+        choices=["llm", "vlm", "random", "api", "chessgpt"],
         help="White agent type",
     )
     parser.add_argument(
@@ -40,7 +41,7 @@ def main():
         "--black",
         type=str,
         default="llm",
-        choices=["llm", "vlm", "random", "api"],
+        choices=["llm", "vlm", "random", "api", "chessgpt"],
         help="Black agent type",
     )
     parser.add_argument(
@@ -59,6 +60,35 @@ def main():
         type=str,
         default=None,
         help="API Key for Postech API Agent (overrides env var)",
+    )
+    parser.add_argument(
+        "--white-api-mode",
+        type=str,
+        default="default",
+        choices=["default", "fen", "ascii", "hybrid"],
+        help="Prompt mode for White API agent",
+    )
+    parser.add_argument(
+        "--black-api-mode",
+        type=str,
+        default="default",
+        choices=["default", "fen", "ascii", "hybrid"],
+        help="Prompt mode for Black API agent",
+    )
+
+    parser.add_argument(
+        "--white-api-model",
+        type=str,
+        default="gemini",
+        choices=["gemini", "gpt", "claude"],
+        help="API model type for White (gemini/gpt/claude)",
+    )
+    parser.add_argument(
+        "--black-api-model",
+        type=str,
+        default="gemini",
+        choices=["gemini", "gpt", "claude"],
+        help="API model type for Black (gemini/gpt/claude)",
     )
 
     # Time Control
@@ -93,6 +123,11 @@ def main():
         if agent_type == "random":
             return RandomAgent(color, name)
 
+        elif agent_type == "chessgpt":
+            # Uses model path if provided, else default
+            model_id = model_path or "Waterhorse/chessgpt-chat-v1"
+            return ChessGPTAgent(color, name, model_id=model_id)
+
         elif agent_type == "api":
             # API Agent doesn't need model_path, but needs API key
             api_key = args.api_key or os.environ.get("POSTECH_API_KEY")
@@ -101,7 +136,14 @@ def main():
                     f"ERROR: API Key not found for {name}. Set --api-key or POSTECH_API_KEY env var."
                 )
                 return RandomAgent(color, f"{name}-Fallback")
-            return PostechAPIAgent(color, name, api_key=api_key)
+
+            mode = args.white_api_mode if color == chess.WHITE else args.black_api_mode
+            model_type = (
+                args.white_api_model if color == chess.WHITE else args.black_api_model
+            )
+            return PostechAPIAgent(
+                color, name, api_key=api_key, prompt_mode=mode, model_type=model_type
+            )
 
         elif agent_type == "llm":
             if not os.path.exists(model_path):
