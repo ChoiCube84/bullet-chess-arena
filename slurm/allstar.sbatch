@@ -1,8 +1,10 @@
 #!/bin/bash
 #SBATCH --job-name=bca-allstar
+#SBATCH -p titanxp
 #SBATCH --gres=gpu:2
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=6
-#SBATCH --mem=64G
 #SBATCH --time=24:00:00
 #SBATCH --output=slurm-%j.out
 #SBATCH --error=slurm-%j.err
@@ -16,16 +18,12 @@ export MKL_NUM_THREADS=6
 module purge || true
 module load cuda || true
 
-# If your cluster blocks outbound internet on compute nodes, do the clone/download
-# step on a login node and point SLURM_SUBMIT_DIR at the checked-out repo.
-REPO_URL="https://github.com/ChoiCube84/bullet-chess-arena.git"
-WORKDIR="${SLURM_SUBMIT_DIR:-$PWD}/bullet-chess-arena-${SLURM_JOB_ID:-manual}"
+cd "${SLURM_SUBMIT_DIR:-$PWD}"
 
-mkdir -p "$WORKDIR"
-cd "$WORKDIR"
-
-if [ ! -d .git ]; then
-  git clone "$REPO_URL" .
+if [ ! -f run_tournament.py ]; then
+  echo "ERROR: run_tournament.py not found in SLURM_SUBMIT_DIR."
+  echo "Run 'sbatch' from the repo root (bullet-chess-arena)."
+  exit 2
 fi
 
 python -m venv .venv
