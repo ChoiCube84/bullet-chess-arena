@@ -1,0 +1,39 @@
+{
+  "RandomBot": {
+    "type": "random"
+  },
+  "ChessGPT-3B": {
+    "type": "chessgpt",
+    "model_id": "models/chessgpt-chat-v1.Q4_K.gguf",
+    "device": "cpu",
+    "prompt_style": "react"
+  },
+  "Llama-3.2-3B-Hybrid": {
+    "type": "llm",
+    "model": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  },
+  "Qwen-2.5-3B-Hybrid": {
+    "type": "llm",
+    "model": "qwen2.5-3b-instruct-q4_k_m.gguf",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  },
+  "Llama-3.1-8B-Hybrid": {
+    "type": "llm",
+    "model": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  },
+  "Qwen-2.5-7B-Hybrid": {
+    "type": "llm",
+    "model": "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  }
+}

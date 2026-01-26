@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=bca-allstar
 #SBATCH --gres=gpu:2
-#SBATCH --cpus-per-task=16
+#SBATCH --cpus-per-task=6
 #SBATCH --mem=64G
 #SBATCH --time=24:00:00
 #SBATCH --output=slurm-%j.out
@@ -36,15 +36,16 @@ pip install -U huggingface_hub
 # Reduce gateway timeouts when many matches run concurrently
 export POSTECH_API_MAX_IN_FLIGHT=1
 
-# Prefetch local GGUF/mmproj referenced by agents.json
-python cluster_download_models.py --models-dir models
+# Prefetch local GGUF/mmproj referenced by the cluster agent registry
+python cluster_download_models.py --agents agents.cluster.json --models-dir models
 
-# "All-star battle": default is all non-disabled agents in agents.json
-# Target <= 1 day: short time control, 1 round, parallel matches, pool 2 local models.
+# "All-star battle" (cluster): use a smaller local-only roster to reliably finish <= 1 day.
+# Time control: 10+0 (10 minutes, no increment).
 python run_tournament.py \
   --data-dir "runs/${SLURM_JOB_ID:-manual}" \
-  --time 1.0 \
+  --registry-file agents.cluster.json \
+  --time 10.0 \
   --rounds 1 \
-  --parallel 8 \
+  --parallel 2 \
   --local-model-pool-size 2 \
   --local-model-pool-gpus "0,1"
