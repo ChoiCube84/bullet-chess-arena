@@ -38,6 +38,21 @@ This repository uses the [gym-bullet-chess](https://github.com/ChoiCube84/gym-bu
     python download_all.py --chessgpt    # ChessGPT-3B
     ```
 
+### Cluster: Download Only What agents.json References
+
+If you're running on a cluster and want to prefetch just the GGUF/mmproj files referenced by `agents.json`:
+
+```bash
+# Show what would be downloaded
+python cluster_download_models.py --dry-run
+
+# Download into a shared models directory
+python cluster_download_models.py --models-dir models
+
+# Include VLM assets (only if your agents.json references them)
+python cluster_download_models.py --include-vlm --models-dir models
+```
+
 ## Configuration
 
 Define your agents in `agents.json`. The system auto-generates a default one if missing.

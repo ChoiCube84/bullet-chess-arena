@@ -5,6 +5,7 @@ import json
 import gym_bullet_chess
 from gym_bullet_chess.wrappers import RealTimeClock
 from .agents.base import Agent
+from typing import Callable, Optional
 
 
 class Arena:
@@ -12,10 +13,12 @@ class Arena:
         self,
         white_agent: Agent,
         black_agent: Agent,
-        render_mode="ansi",
+        render_mode=None,
         capture_visual=False,
         time_limit=60.0,
         increment=0.0,
+        verbose: bool = True,
+        on_update: Optional[Callable[[dict], None]] = None,
     ):
         self.white_agent = white_agent
         self.black_agent = black_agent
@@ -23,6 +26,8 @@ class Arena:
         self.capture_visual = capture_visual
         self.time_limit = time_limit
         self.increment = increment
+        self.verbose = verbose
+        self.on_update = on_update
         self.transcript = []
         self.match_result = {}
 
@@ -53,11 +58,12 @@ class Arena:
         # Limit moves to prevent infinite games
         MAX_MOVES = 150
 
-        print(f"=== MATCH START ===")
-        print(f"White: {self.white_agent.name}")
-        print(f"Black: {self.black_agent.name}")
-        print(f"Time Control: {self.time_limit}s + {self.increment}s")
-        print("===================")
+        if self.verbose:
+            print(f"=== MATCH START ===")
+            print(f"White: {self.white_agent.name}")
+            print(f"Black: {self.black_agent.name}")
+            print(f"Time Control: {self.time_limit}s + {self.increment}s")
+            print("===================")
 
         try:
             while not done and move_count < MAX_MOVES:
@@ -85,7 +91,10 @@ class Arena:
                 if hasattr(current_agent, "last_latency_credit"):
                     credit = current_agent.last_latency_credit
                     if credit > 0:
-                        print(f"  -> Crediting {credit:.3f}s for API latency/retry.")
+                        if self.verbose:
+                            print(
+                                f"  -> Crediting {credit:.3f}s for API latency/retry."
+                            )
                         think_duration -= credit
                         if think_duration < 0:
                             think_duration = 0.0
@@ -93,11 +102,12 @@ class Arena:
                     current_agent.last_latency_credit = 0.0
                 # ---------------------------
 
-                print(
-                    f"\nMove {move_count} ({'White' if is_white else 'Black'}): {move_uci}"
-                )
-                print(f"Time Left: {time_rem:.2f}s | Think: {think_duration:.3f}s")
-                print(f"Thought: {thought}")
+                if self.verbose:
+                    print(
+                        f"\nMove {move_count} ({'White' if is_white else 'Black'}): {move_uci}"
+                    )
+                    print(f"Time Left: {time_rem:.2f}s | Think: {think_duration:.3f}s")
+                    print(f"Thought: {thought}")
 
                 fen_before = board.fen()
                 proposed_move_uci = move_uci
@@ -107,7 +117,8 @@ class Arena:
                     move = chess.Move.from_uci(move_uci)
                     action_idx = move.from_square * 64 + move.to_square
                 except (ValueError, TypeError):
-                    print(f"CRITICAL: Invalid UCI '{move_uci}'. Playing Random.")
+                    if self.verbose:
+                        print(f"CRITICAL: Invalid UCI '{move_uci}'. Playing Random.")
                     action_idx = env.action_space.sample()
 
                     # Fix State Desync: Decode the random action back to UCI
@@ -126,7 +137,8 @@ class Arena:
                         action_idx = (
                             fallback_move.from_square * 64 + fallback_move.to_square
                         )
-                        print(f"Fallback chosen: {move_uci}")
+                        if self.verbose:
+                            print(f"Fallback chosen: {move_uci}")
                     else:
                         # No legal moves? Game is over anyway.
                         action_idx = 0
@@ -144,12 +156,13 @@ class Arena:
                 try:
                     board.push_uci(move_uci)
                 except Exception as e:
-                    print(f"Local Board Sync Error: {e}")
+                    if self.verbose:
+                        print(f"Local Board Sync Error: {e}")
                     # If this fails, we are desynced.
                     # Try to resync from env if possible, but env doesn't return FEN.
                     # We rely on the fallback logic above being correct.
 
-                if self.render_mode == "ansi":
+                if self.render_mode == "ansi" and self.verbose:
                     print(env.render())
 
                 # Record transcript AFTER we finalize the move we actually played.
@@ -168,30 +181,78 @@ class Arena:
                     entry["proposed_action"] = proposed_move_uci
                 self.transcript.append(entry)
 
+                if self.on_update is not None:
+                    try:
+                        self.on_update(
+                            {
+                                "type": "move",
+                                "move_number": move_count,
+                                "is_white": is_white,
+                                "agent": current_agent.name,
+                                "action": move_uci,
+                                "time_remaining": time_rem,
+                                "think_duration": think_duration,
+                                "fen_before": fen_before,
+                                "fen_after": entry["fen_after"],
+                            }
+                        )
+                    except Exception:
+                        pass
+
                 done = terminated or truncated
                 total_reward += reward
 
             # Check for adjudication if max moves reached
             if move_count >= MAX_MOVES and not done:
-                print(f"\n=== ADJUDICATION: Draw by {MAX_MOVES} move rule ===")
+                if self.verbose:
+                    print(f"\n=== ADJUDICATION: Draw by {MAX_MOVES} move rule ===")
                 total_reward = 0.5  # Draw
                 info = {"result": "1/2-1/2", "reason": "adjudication_max_moves"}
                 done = True
 
-            print(f"\n=== GAME OVER ===")
-            print(f"Result: {info.get('result', 'Unknown')}")
-            print(f"Reason: {info.get('reason', 'Unknown')}")
-            print(f"Final Reward (White perspective): {total_reward}")
+            # Normalize result string for downstream consumers (tournament/Elo).
+            # gym-bullet-chess sometimes sets only a reason (e.g. timeout) without a PGN-style
+            # result. Rewards are from White's perspective.
+            result = info.get("result")
+            if not result or result in {"Unknown", "*"}:
+                if total_reward > 0:
+                    info["result"] = "1-0"
+                elif total_reward < 0:
+                    info["result"] = "0-1"
+                else:
+                    info["result"] = "1/2-1/2"
+
+            if self.verbose:
+                print(f"\n=== GAME OVER ===")
+                print(f"Result: {info.get('result', 'Unknown')}")
+                print(f"Reason: {info.get('reason', 'Unknown')}")
+                print(f"Final Reward (White perspective): {total_reward}")
 
             self.match_result = info
 
+            if self.on_update is not None:
+                try:
+                    self.on_update(
+                        {
+                            "type": "end",
+                            "moves": move_count,
+                            "result": info.get("result", "Unknown"),
+                            "reason": info.get("reason", "Unknown"),
+                            "total_reward": total_reward,
+                        }
+                    )
+                except Exception:
+                    pass
+
         finally:
             env.close()
-            print("Environment closed.")
+            if self.verbose:
+                print("Environment closed.")
 
         return self.transcript
 
-    def save_transcript(self, filename="match_transcript.json"):
+    def save_transcript(self, filename="match_transcript.json", verbose: bool = True):
         with open(filename, "w") as f:
             json.dump(self.transcript, f, indent=2)
-        print(f"Transcript saved to {filename}")
+        if verbose:
+            print(f"Transcript saved to {filename}")

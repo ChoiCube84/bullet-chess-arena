@@ -6,7 +6,7 @@ import numpy as np
 import io
 import os
 from PIL import Image
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 from .base import Agent
 
 try:
@@ -26,8 +26,12 @@ class VLMAgent(Agent):
         model_path: str,
         mmproj_path: str,
         context_window: int = 4096,
+        prompt_style: str = "react",
     ):
         super().__init__(color, name)
+
+        style = (prompt_style or "react").lower()
+        self.prompt_style = style if style in {"react", "reflex"} else "react"
 
         if Llama is None:
             raise ImportError("llama-cpp-python is not installed.")
@@ -102,20 +106,34 @@ class VLMAgent(Agent):
         if time_limit < 10:
             time_status = "CRITICAL TIME PRESSURE! Move instantly!"
 
+        constraints = """Output rules (STRICT):
+- No markdown, no bullets, no headings, no code blocks.
+- No extra commentary.
+- If promotion, use 5-char UCI with lowercase piece (e.g. a7a8q). Never use '='.
+"""
+
+        if self.prompt_style == "reflex":
+            output_format = "Output exactly one line: Action: <uci>"
+        else:
+            output_format = (
+                "Output exactly two lines:\nThought: <max 12 words>\nAction: <uci>"
+            )
+
         system_prompt = f"""You are a Chess Engine. You play Bullet Chess (1 min).
 Remaining Time: {time_limit:.1f}s ({time_status}).
 Analyze the image of the board and output your move.
 Legal Moves: {', '.join(legal_moves)}
-Format:
-Thought: ...
-Action: <move_uci>"""
+{constraints}
+
+{output_format}
+"""
 
         user_content = [
             {"type": "text", "text": "What is the best move in this position?"},
             {"type": "image_url", "image_url": {"url": data_uri}},
         ]
 
-        output = self.llm.create_chat_completion(
+        output: Any = self.llm.create_chat_completion(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content},
@@ -124,7 +142,8 @@ Action: <move_uci>"""
             temperature=0.1,
         )
 
-        response_text = output["choices"][0]["message"]["content"]
+        output_dict = output if isinstance(output, dict) else next(iter(output))
+        response_text = output_dict["choices"][0]["message"]["content"]
         return self._parse_response(response_text, legal_moves, board)
 
     def _parse_response(self, text, legal_moves, board=None):

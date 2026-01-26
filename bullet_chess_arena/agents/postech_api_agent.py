@@ -7,8 +7,10 @@ import random
 import re
 import numpy as np
 import time
+from typing import Optional
 from .base import Agent
 import ast
+import threading
 
 
 class PostechAPIAgent(Agent):
@@ -21,13 +23,17 @@ class PostechAPIAgent(Agent):
         self,
         color: chess.Color,
         name: str,
-        api_key: str = None,
+        api_key: Optional[str] = None,
         prompt_mode: str = "default",
+        prompt_style: str = "react",
         model_type: str = "gemini",
     ):
         super().__init__(color, name)
 
         self.prompt_mode = prompt_mode
+
+        style = (prompt_style or "react").lower()
+        self.prompt_style = style if style in {"react", "reflex"} else "react"
         self.model_type = model_type.lower()
 
         # Resolve API Key
@@ -46,11 +52,21 @@ class PostechAPIAgent(Agent):
             # Default to Gemini
             self.api_url = "https://genai.postech.ac.kr/agent/api/a2/gemini"
 
+        # Limit concurrent in-flight requests per process to reduce gateway timeouts.
+        # Configurable via env var POSTECH_API_MAX_IN_FLIGHT (default 2).
+        max_in_flight = int(os.environ.get("POSTECH_API_MAX_IN_FLIGHT", "2"))
+        if max_in_flight < 1:
+            max_in_flight = 1
+        self._sema = _get_postech_semaphore(max_in_flight)
+
     def cleanup(self):
         pass
 
     def think(
-        self, board: chess.Board, time_limit: float, board_img: np.ndarray = None
+        self,
+        board: chess.Board,
+        time_limit: float,
+        board_img: Optional[np.ndarray] = None,
     ) -> tuple[str, str]:
         fen = board.fen()
         legal_moves = [m.uci() for m in board.legal_moves]
@@ -105,8 +121,20 @@ class PostechAPIAgent(Agent):
             method="POST",
         )
 
+        attempt_start = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=60) as response:
+            wait_start = time.perf_counter()
+            self._sema.acquire()
+            sema_wait_s = time.perf_counter() - wait_start
+            if sema_wait_s > 0:
+                self.last_latency_credit += sema_wait_s
+
+            try:
+                response_ctx = urllib.request.urlopen(req, timeout=60)
+            finally:
+                self._sema.release()
+
+            with response_ctx as response:
                 if response.status != 200:
                     raise RuntimeError(
                         f"API Request failed with status {response.status}"
@@ -136,8 +164,7 @@ class PostechAPIAgent(Agent):
 
                 return str(result)
         except (urllib.error.URLError, TimeoutError) as e:
-            # Track start of failure handling
-            fail_start = time.time()
+            failed_attempt_s = time.perf_counter() - attempt_start
 
             # Handle the specific 15000ms timeout message often seen in the logs
             print(
@@ -146,8 +173,20 @@ class PostechAPIAgent(Agent):
 
             # Retry with SAME prompt as requested
             try:
+                retry_start = time.perf_counter()
                 # Retry once
-                with urllib.request.urlopen(req, timeout=60) as response:
+                wait_start = time.perf_counter()
+                self._sema.acquire()
+                sema_wait_s = time.perf_counter() - wait_start
+                if sema_wait_s > 0:
+                    self.last_latency_credit += sema_wait_s
+
+                try:
+                    response_ctx = urllib.request.urlopen(req, timeout=60)
+                finally:
+                    self._sema.release()
+
+                with response_ctx as response:
 
                     # Calculate duration of the retry (which is "wasted" time due to system error)
                     # We only credit the time spent handling the error and retrying.
@@ -166,8 +205,10 @@ class PostechAPIAgent(Agent):
                         )
                     result = json.loads(response.read().decode("utf-8"))
 
-                    # Calculate credit: Duration of this retry block
-                    self.last_latency_credit = time.time() - fail_start
+                    # Credit the failed attempt time so we don't double-penalize network/gateway issues.
+                    # The successful retry time is still charged (it includes model latency).
+                    self.last_latency_credit = failed_attempt_s
+                    _ = retry_start  # used for debugging if needed
 
                     if isinstance(result, dict) and "replies" in result:
                         return str(result["replies"])
@@ -179,19 +220,30 @@ class PostechAPIAgent(Agent):
     def _construct_prompt(self, fen, legal_moves, time_limit, time_status):
         legal_moves_str = ", ".join(legal_moves)
 
-        # Base Instructions
-        base_instructions = """
-Your Goal: Win the game.
+        constraints = """Output rules (STRICT):
+- No markdown, no bullets, no headings, no code blocks.
+- No extra commentary.
+- If promotion, use 5-char UCI with lowercase piece (e.g. a7a8q). Never use '='.
+"""
+
+        if self.prompt_style == "reflex":
+            output_format = "Output exactly one line: Action: <uci>"
+        else:
+            # ReAct-style but kept short and deterministic.
+            output_format = (
+                "Output exactly two lines:\nThought: <max 12 words>\nAction: <uci>"
+            )
+
+        base_instructions = f"""Your Goal: Win the game.
+
+{constraints}
+
 Instructions:
-1. Analyze the position briefly (1 sentence) IN ENGLISH.
-2. Select the best move from the Legal Moves list.
-3. Output strictly in this format:
-Thought: [Reasoning]
-Action: [UCI Move]
+1. Choose ONE move from the Legal Moves list.
+2. {output_format}
 """
 
         if self.prompt_mode == "fen":
-            # FEN Only
             return f"""
 You are a Chess Grandmaster.
 Time Remaining: {time_limit:.1f}s ({time_status}).
@@ -200,12 +252,8 @@ FEN: {fen}
 Legal Moves: {legal_moves_str}
 {base_instructions}
 """
-        elif self.prompt_mode == "ascii":
-            # ASCII Only (Need board object, but we only have FEN here? No, 'think' has board)
-            # Wait, _construct_prompt only gets strings. I need to pass board to _construct_prompt or generate ascii here.
-            # I'll update think() to generate ascii and pass it, or just pass 'board' to _construct_prompt.
-            # For now, I'll assume I can't easily get board here without changing signature.
-            # Actually, I can re-create board from FEN.
+
+        if self.prompt_mode == "ascii":
             board = chess.Board(fen)
             return f"""
 You are a Chess Grandmaster.
@@ -216,8 +264,8 @@ Board:
 Legal Moves: {legal_moves_str}
 {base_instructions}
 """
-        elif self.prompt_mode == "hybrid":
-            # FEN + ASCII
+
+        if self.prompt_mode == "hybrid":
             board = chess.Board(fen)
             return f"""
 You are a Chess Grandmaster.
@@ -229,47 +277,30 @@ Board:
 Legal Moves: {legal_moves_str}
 {base_instructions}
 """
-        else:
-            # Default (original prompt)
-            return f"""
+
+        return f"""
 You are a Chess Grandmaster playing a Bullet game (1 minute control).
 Time Remaining: {time_limit:.1f}s ({time_status}).
 
 Current FEN: {fen}
 Legal Moves: {legal_moves_str}
 
-Your Goal: Win the game.
-Instructions:
-1. Analyze the position briefly (1 sentence) IN ENGLISH.
-2. Select the best move from the Legal Moves list.
-3. Output strictly in this format:
-Thought: [Reasoning]
-Action: [UCI Move]
-
-Example:
-Thought: White's king is exposed, I can attack with the knight.
-Action: e5f3
+{base_instructions}
 """
 
     def _parse_response(self, text, legal_moves, board=None):
         thought = text
         move_uci = None
 
-        # Pre-cleaning: The API might return Python dict string representation
-        # e.g., "{'replies': '...content...'}"
         try:
-            # If the text looks like a python dict representation, try to extract the inner string
             if text.strip().startswith("{") and "replies" in text:
-                # Use ast.literal_eval for safe evaluation of python-like dict strings
                 parsed = ast.literal_eval(text)
                 if isinstance(parsed, dict) and "replies" in parsed:
                     text = str(parsed["replies"])
                     thought = text
-        except:
-            pass  # Not a dict string, proceed as normal text
+        except Exception:
+            pass
 
-        # Regex for "Action: move" (Improved to handle optional colon and newlines)
-        # Matches: "Action: e2e4", "Action e2e4", "Action\ne2e4", "Action:e2e4"
         match = re.search(r"Action[:\s]*([a-zA-Z0-9\-\+#]+)", text, re.IGNORECASE)
 
         candidate_move = None
@@ -277,19 +308,14 @@ Action: e5f3
             candidate_move = match.group(1).strip()
             thought = text[: match.start()].strip()
         else:
-            # Heuristic 1: Scan backwards for ANY valid UCI move
-            # This is robust for chatty models that say "I recommend e2e4."
             tokens = re.split(r"[\s\n\.,;:\*]+", text)
             for token in reversed(tokens):
                 clean = token.replace("-", "").replace("=", "").lower()
-                # Check 4-5 char length first for speed
-                if 4 <= len(clean) <= 5:
-                    if clean in legal_moves:
-                        candidate_move = clean
-                        thought = text  # Can't easily split thought, so keep all
-                        break
+                if 4 <= len(clean) <= 5 and clean in legal_moves:
+                    candidate_move = clean
+                    thought = text
+                    break
 
-            # Fallback Heuristic 2: Last word check (legacy)
             if not candidate_move:
                 clean_text = text.strip()
                 if clean_text in legal_moves:
@@ -308,11 +334,9 @@ Action: e5f3
                 .replace("#", "")
             )
 
-            # Strict UCI
             if clean_candidate.lower() in legal_moves:
                 move_uci = clean_candidate.lower()
             elif board:
-                # SAN parsing
                 try:
                     move = board.parse_san(candidate_move)
                     move_uci = move.uci()
@@ -320,3 +344,15 @@ Action: e5f3
                     pass
 
         return thought, move_uci
+
+
+_POSTECH_SEMA_LOCK = threading.Lock()
+_POSTECH_SEMA: Optional[threading.Semaphore] = None
+
+
+def _get_postech_semaphore(max_in_flight: int) -> threading.Semaphore:
+    global _POSTECH_SEMA
+    with _POSTECH_SEMA_LOCK:
+        if _POSTECH_SEMA is None:
+            _POSTECH_SEMA = threading.Semaphore(max_in_flight)
+        return _POSTECH_SEMA

@@ -5,33 +5,114 @@
   "Gemini-Pro-3": {
     "type": "api",
     "api_key_env": "POSTECH_API_KEY",
-    "model_type": "gemini"
+    "model_type": "gemini",
+    "prompt_mode": "default",
+    "prompt_style": "react"
   },
   "GPT-5.1": {
     "type": "api",
     "api_key_env": "POSTECH_API_KEY",
-    "model_type": "gpt"
+    "model_type": "gpt",
+    "prompt_mode": "default",
+    "prompt_style": "react"
   },
   "Sonnet-4.5": {
     "type": "api",
     "api_key_env": "POSTECH_API_KEY",
-    "model_type": "claude"
+    "model_type": "claude",
+    "prompt_mode": "default",
+    "prompt_style": "react"
+  },
+  "Gemini-Pro-3 (Reflex)": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gemini",
+    "prompt_mode": "default",
+    "prompt_style": "reflex"
+  },
+  "GPT-5.1 (Reflex)": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gpt",
+    "prompt_mode": "default",
+    "prompt_style": "reflex"
+  },
+  "Sonnet-4.5 (Reflex)": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "claude",
+    "prompt_mode": "default",
+    "prompt_style": "reflex"
+  },
+  "GPT-5.1 (TimeAware 15s)": {
+    "type": "api_timeaware",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gpt",
+    "prompt_mode": "default",
+    "low_time_threshold_s": 15.0,
+    "normal_style": "react",
+    "low_time_style": "reflex"
+  },
+  "Gemini-Pro-3 (TimeAware 15s)": {
+    "type": "api_timeaware",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gemini",
+    "prompt_mode": "default",
+    "low_time_threshold_s": 15.0,
+    "normal_style": "react",
+    "low_time_style": "reflex"
+  },
+  "Sonnet-4.5 (TimeAware 15s)": {
+    "type": "api_timeaware",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "claude",
+    "prompt_mode": "default",
+    "low_time_threshold_s": 15.0,
+    "normal_style": "react",
+    "low_time_style": "reflex"
   },
   "ChessGPT-3B": {
     "type": "chessgpt",
     "model_id": "models/chessgpt-chat-v1.Q4_K.gguf",
-    "device": "cpu"
+    "device": "cpu",
+    "prompt_style": "react"
   },
   "Llama-3.2-3B-Hybrid": {
     "type": "llm",
     "model": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
     "prompt_mode": "hybrid",
+    "prompt_style": "react",
     "context_window": 4096
   },
   "Qwen-2.5-3B-Hybrid": {
     "type": "llm",
     "model": "qwen2.5-3b-instruct-q4_k_m.gguf",
     "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  },
+  "Llama-3.1-8B-Hybrid": {
+    "type": "llm",
+    "model": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  },
+  "Qwen-2.5-7B-Hybrid": {
+    "type": "llm",
+    "model": "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
+    "context_window": 4096
+  },
+  "Llama-Server-8B (RPC)": {
+    "type": "llm_rpc",
+    "disabled": true,
+    "host": "127.0.0.1",
+    "port": 5555,
+    "authkey": "bullet-chess-arena",
+    "prompt_mode": "hybrid",
+    "prompt_style": "react",
     "context_window": 4096
   }
 }

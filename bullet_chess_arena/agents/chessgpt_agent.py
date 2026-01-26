@@ -1,10 +1,9 @@
 import chess
 import chess.pgn
-import torch
 import random
 import os
 import numpy as np
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 from .base import Agent
 
 try:
@@ -24,8 +23,12 @@ class ChessGPTAgent(Agent):
         name: str,
         model_id: str = "models/chessgpt-chat-v1.Q4_K.gguf",
         device: str = "cpu",
+        prompt_style: str = "react",
     ):
         super().__init__(color, name)
+
+        style = (prompt_style or "react").lower()
+        self.prompt_style = style if style in {"react", "reflex"} else "react"
 
         if Llama is None:
             raise ImportError(
@@ -48,7 +51,7 @@ class ChessGPTAgent(Agent):
             # Set n_gpu_layers to 0 for CPU, or -1 if user assumes GPU but here we focus on CPU speedup via GGUF
             n_gpu = -1 if device == "cuda" else 0
 
-            self.llm = Llama(
+            self.llm: Any = Llama(
                 model_path=model_id,
                 n_ctx=2048,  # Chess games can be long, but 2048 is usually enough for PGN
                 n_gpu_layers=n_gpu,
@@ -65,6 +68,29 @@ class ChessGPTAgent(Agent):
         time_limit: float,
         board_img: Optional[np.ndarray] = None,
     ) -> Tuple[str, str]:
+        fen = board.fen()
+        legal_moves = [m.uci() for m in board.legal_moves]
+        legal_moves_str = ", ".join(legal_moves)
+
+        time_status = "plenty of time"
+        if time_limit < 10:
+            time_status = "CRITICAL TIME PRESSURE! Move instantly!"
+        elif time_limit < 30:
+            time_status = "low on time, play simple moves."
+
+        constraints = """Output rules (STRICT):
+- No markdown, no bullets, no headings, no code blocks.
+- No extra commentary.
+- If promotion, use 5-char UCI with lowercase piece (e.g. a7a8q). Never use '='.
+"""
+
+        if self.prompt_style == "reflex":
+            output_format = "Output exactly one line: Action: <uci>"
+        else:
+            output_format = (
+                "Output exactly two lines:\nThought: <max 12 words>\nAction: <uci>"
+            )
+
         # ChessGPT expects PGN string as context
         raw_pgn = self._get_pgn_string(board)
         pgn_str = raw_pgn.strip()
@@ -73,31 +99,40 @@ class ChessGPTAgent(Agent):
         if pgn_str.endswith("*"):
             pgn_str = pgn_str[:-1].strip()
 
-        print(f"DEBUG: raw_pgn={repr(raw_pgn)}, pgn_str={repr(pgn_str)}")
-
-        # Prompt: Try standard conversation format for ChessGPT Chat
-        # Often <human>: ... <bot>:
         if pgn_str:
-            prompt = f"<human>: {pgn_str}\n<bot>:"
+            pgn_block = pgn_str
         else:
-            # For the very first move, just prompt for the start of PGN
-            # Chat format might confuse it if history is empty.
-            # Trying a simple prompt that encourages a move.
-            prompt = "1."
+            pgn_block = "(game start)"
 
-        # Log prompt for debugging
-        print(f"[{self.name}] Prompt: '{prompt}'")
+        prompt = f"""<human>: You are ChessGPT playing Bullet Chess.
+Remaining Time: {time_limit:.1f}s ({time_status}).
+
+{constraints}
+
+Position:
+FEN: {fen}
+PGN: {pgn_block}
+
+Legal Moves (UCI): {legal_moves_str}
+
+{output_format}
+<bot>:"""
 
         # Generate
-        output = self.llm.create_completion(
-            prompt, max_tokens=10, stop=["\n", "<human>:"], echo=False, temperature=0.1
+        output: Any = self.llm.create_completion(
+            prompt,
+            max_tokens=32,
+            stop=["<human>:", "\n\n"],
+            echo=False,
+            temperature=0.1,
+            stream=False,
         )
 
-        raw_text = output["choices"][0]["text"]
-        print(f"[{self.name}] Raw Output: {repr(raw_text)}")
+        output_dict = output if isinstance(output, dict) else next(iter(output))
+        raw_text = output_dict["choices"][0]["text"]
 
         new_text = raw_text.strip()
-        thought = f"Prompt: '{prompt[-20:]}'... Generated: '{new_text}'"
+        thought = new_text
 
         # Parse move
         move_uci = None
@@ -159,6 +194,17 @@ class ChessGPTAgent(Agent):
         for cand in candidates:
             if not cand:
                 continue
+            cand = cand.strip()
+            if cand.lower().startswith("action"):
+                parts = cand.split(":", 1)
+                if len(parts) == 2:
+                    cand = parts[1].strip()
+
+            cand_norm = cand.replace("=", "").replace("-", "").strip().lower()
+            if cand_norm in legal_moves:
+                move_uci = cand_norm
+                break
+
             try:
                 move = board.parse_san(cand)
                 move_uci = move.uci()

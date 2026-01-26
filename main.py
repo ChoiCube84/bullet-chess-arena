@@ -23,7 +23,7 @@ def main():
         "--white",
         type=str,
         default="llm",
-        choices=["llm", "vlm", "random", "api", "chessgpt"],
+        choices=["llm", "vlm", "random", "api", "api_timeaware", "chessgpt"],
         help="White agent type",
     )
     parser.add_argument(
@@ -41,7 +41,7 @@ def main():
         "--black",
         type=str,
         default="llm",
-        choices=["llm", "vlm", "random", "api", "chessgpt"],
+        choices=["llm", "vlm", "random", "api", "api_timeaware", "chessgpt"],
         help="Black agent type",
     )
     parser.add_argument(
@@ -61,6 +61,13 @@ def main():
         default=None,
         help="API Key for Postech API Agent (overrides env var)",
     )
+
+    parser.add_argument(
+        "--postech-api-max-in-flight",
+        type=int,
+        default=None,
+        help="Max concurrent Postech API requests per process (default: env or 2)",
+    )
     parser.add_argument(
         "--white-api-mode",
         type=str,
@@ -69,11 +76,25 @@ def main():
         help="Prompt mode for White API agent",
     )
     parser.add_argument(
+        "--white-api-style",
+        type=str,
+        default="react",
+        choices=["react", "reflex"],
+        help="Prompt style for White API agent",
+    )
+    parser.add_argument(
         "--black-api-mode",
         type=str,
         default="default",
         choices=["default", "fen", "ascii", "hybrid"],
         help="Prompt mode for Black API agent",
+    )
+    parser.add_argument(
+        "--black-api-style",
+        type=str,
+        default="react",
+        choices=["react", "reflex"],
+        help="Prompt style for Black API agent",
     )
 
     parser.add_argument(
@@ -91,6 +112,49 @@ def main():
         help="API model type for Black (gemini/gpt/claude)",
     )
 
+    parser.add_argument(
+        "--white-low-time-threshold-s",
+        type=float,
+        default=3.0,
+        help="Low time threshold seconds for api_timeaware (white)",
+    )
+    parser.add_argument(
+        "--black-low-time-threshold-s",
+        type=float,
+        default=3.0,
+        help="Low time threshold seconds for api_timeaware (black)",
+    )
+
+    parser.add_argument(
+        "--white-llm-style",
+        type=str,
+        default="react",
+        choices=["react", "reflex"],
+        help="Prompt style for White local LLM agent",
+    )
+    parser.add_argument(
+        "--black-llm-style",
+        type=str,
+        default="react",
+        choices=["react", "reflex"],
+        help="Prompt style for Black local LLM agent",
+    )
+
+    parser.add_argument(
+        "--white-vlm-style",
+        type=str,
+        default="react",
+        choices=["react", "reflex"],
+        help="Prompt style for White VLM agent",
+    )
+    parser.add_argument(
+        "--black-vlm-style",
+        type=str,
+        default="react",
+        choices=["react", "reflex"],
+        help="Prompt style for Black VLM agent",
+    )
+
     # Time Control
     parser.add_argument(
         "--time",
@@ -103,6 +167,9 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if args.postech_api_max_in_flight is not None:
+        os.environ["POSTECH_API_MAX_IN_FLIGHT"] = str(args.postech_api_max_in_flight)
 
     def resolve_model_path(agent_type, user_path, is_white):
         # If user specified a path, use it
@@ -141,15 +208,58 @@ def main():
             model_type = (
                 args.white_api_model if color == chess.WHITE else args.black_api_model
             )
+            style = (
+                args.white_api_style if color == chess.WHITE else args.black_api_style
+            )
             return PostechAPIAgent(
-                color, name, api_key=api_key, prompt_mode=mode, model_type=model_type
+                color,
+                name,
+                api_key=api_key,
+                prompt_mode=mode,
+                prompt_style=style,
+                model_type=model_type,
+            )
+
+        elif agent_type == "api_timeaware":
+            from bullet_chess_arena.agents.time_aware_api_agent import (
+                TimeAwarePostechAPIAgent,
+            )
+
+            api_key = args.api_key or os.environ.get("POSTECH_API_KEY")
+            if not api_key:
+                print(
+                    f"ERROR: API Key not found for {name}. Set --api-key or POSTECH_API_KEY env var."
+                )
+                return RandomAgent(color, f"{name}-Fallback")
+
+            mode = args.white_api_mode if color == chess.WHITE else args.black_api_mode
+            model_type = (
+                args.white_api_model if color == chess.WHITE else args.black_api_model
+            )
+            thresh = (
+                args.white_low_time_threshold_s
+                if color == chess.WHITE
+                else args.black_low_time_threshold_s
+            )
+            return TimeAwarePostechAPIAgent(
+                color,
+                name,
+                api_key=api_key,
+                prompt_mode=mode,
+                model_type=model_type,
+                low_time_threshold_s=thresh,
+                normal_style="react",
+                low_time_style="reflex",
             )
 
         elif agent_type == "llm":
             if not os.path.exists(model_path):
                 print(f"WARNING: Model {model_path} not found. Using Random.")
                 return RandomAgent(color, f"{name}-Fallback")
-            return LocalLLMAgent(color, name, model_path)
+            style = (
+                args.white_llm_style if color == chess.WHITE else args.black_llm_style
+            )
+            return LocalLLMAgent(color, name, model_path, prompt_style=style)
 
         elif agent_type == "vlm":
             if not os.path.exists(model_path) or (
@@ -157,7 +267,12 @@ def main():
             ):
                 print(f"WARNING: VLM Model/Projector not found. Using Random.")
                 return RandomAgent(color, f"{name}-Fallback")
-            return VLMAgent(color, name, model_path, mmproj_path)
+            style = (
+                args.white_vlm_style if color == chess.WHITE else args.black_vlm_style
+            )
+            return VLMAgent(color, name, model_path, mmproj_path, prompt_style=style)
+
+        raise ValueError(f"Unknown agent type: {agent_type}")
 
     # Resolve paths
     white_path = resolve_model_path(args.white, args.white_model, is_white=True)

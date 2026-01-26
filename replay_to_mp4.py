@@ -4,6 +4,7 @@ import os
 import chess
 import cv2
 import numpy as np
+import re
 
 try:
     import gym_bullet_chess
@@ -17,11 +18,22 @@ if os.environ.get("SDL_VIDEODRIVER") is None:
 import pygame
 
 # --- Constants ---
-WINDOW_WIDTH = 1200
-WINDOW_HEIGHT = 800
-BOARD_SIZE = 600
+OUTPUT_WIDTH = 1200
+OUTPUT_HEIGHT = 800
+
+# Render at higher resolution and downsample for cleaner lines/text.
+RENDER_SCALE = 2
+
+WINDOW_WIDTH = OUTPUT_WIDTH * RENDER_SCALE
+WINDOW_HEIGHT = OUTPUT_HEIGHT * RENDER_SCALE
+
+MARGIN = 20 * RENDER_SCALE
+BOARD_SIZE = 600 * RENDER_SCALE
 SQUARE_SIZE = BOARD_SIZE // 8
-PANEL_WIDTH = WINDOW_WIDTH - BOARD_SIZE
+PIECE_SCALE = 0.88
+
+PANEL_X = MARGIN + BOARD_SIZE + MARGIN
+PANEL_WIDTH = WINDOW_WIDTH - PANEL_X - MARGIN
 FPS = 30  # Video FPS
 
 # Colors
@@ -61,9 +73,10 @@ class VideoRenderer:
                 break
 
         print(f"Using font: {unicode_font}")
-        self.font = pygame.font.SysFont(unicode_font, 18)
+        self.font = pygame.font.SysFont(unicode_font, 18 * RENDER_SCALE)
         # Large font for pieces remains standard or symbol specific if needed
-        self.large_font = pygame.font.SysFont(unicode_font, 28)
+        self.large_font = pygame.font.SysFont(unicode_font, 28 * RENDER_SCALE)
+        self.small_font = pygame.font.SysFont(unicode_font, 14 * RENDER_SCALE)
 
         self.piece_images = {}
         self.load_assets()
@@ -116,20 +129,66 @@ class VideoRenderer:
 
             if os.path.exists(path):
                 img = pygame.image.load(path)
-                img = pygame.transform.smoothscale(img, (SQUARE_SIZE, SQUARE_SIZE))
+                img = img.convert_alpha()
+                piece_size = int(SQUARE_SIZE * PIECE_SCALE)
+                img = pygame.transform.smoothscale(img, (piece_size, piece_size))
                 self.piece_images[symbol] = img
             else:
                 # Silent failure -> Text Fallback
                 pass
 
+    def _sanitize_thought(self, text: str) -> str:
+        if not text:
+            return ""
+
+        # Strip HTML comments (e.g. <!-- tools: none -->)
+        text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+
+        # Remove markdown headings and rules
+        lines: list[str] = []
+        for line in text.splitlines():
+            raw = line.strip()
+            if raw in {"---", "***", "___"}:
+                continue
+            raw = re.sub(r"^#{1,6}\s+", "", raw)
+            lines.append(raw)
+        text = "\n".join(lines)
+
+        # Remove common markdown emphasis markers
+        text = text.replace("**", "").replace("__", "").replace("`", "")
+
+        # Collapse excessive whitespace
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        return text
+
     def draw_board(self):
+        board_x = MARGIN
+        board_y = MARGIN
+
         for r in range(8):
             for c in range(8):
                 color = COLOR_BOARD_LIGHT if (r + c) % 2 == 0 else COLOR_BOARD_DARK
                 rect = pygame.Rect(
-                    c * SQUARE_SIZE, r * SQUARE_SIZE, SQUARE_SIZE, SQUARE_SIZE
+                    board_x + c * SQUARE_SIZE,
+                    board_y + r * SQUARE_SIZE,
+                    SQUARE_SIZE,
+                    SQUARE_SIZE,
                 )
                 pygame.draw.rect(self.screen, color, rect)
+
+        # Coordinates (a-h, 1-8)
+        for c in range(8):
+            file_ch = chr(ord("a") + c)
+            surf = self.small_font.render(file_ch, True, (70, 70, 70))
+            x = board_x + c * SQUARE_SIZE + int(SQUARE_SIZE * 0.08)
+            y = board_y + 7 * SQUARE_SIZE + int(SQUARE_SIZE * 0.78)
+            self.screen.blit(surf, (x, y))
+        for r in range(8):
+            rank_ch = str(8 - r)
+            surf = self.small_font.render(rank_ch, True, (70, 70, 70))
+            x = board_x + int(SQUARE_SIZE * 0.08)
+            y = board_y + r * SQUARE_SIZE + int(SQUARE_SIZE * 0.05)
+            self.screen.blit(surf, (x, y))
 
         if self.board.move_stack:
             last_move = self.board.peek()
@@ -143,19 +202,28 @@ class VideoRenderer:
             e_surf = pygame.Surface((SQUARE_SIZE, SQUARE_SIZE), pygame.SRCALPHA)
             s_surf.fill((*COLOR_HIGHLIGHT, 160))
             e_surf.fill((*COLOR_HIGHLIGHT, 200))
-            self.screen.blit(s_surf, (s_col * SQUARE_SIZE, s_row * SQUARE_SIZE))
-            self.screen.blit(e_surf, (e_col * SQUARE_SIZE, e_row * SQUARE_SIZE))
+            self.screen.blit(
+                s_surf, (board_x + s_col * SQUARE_SIZE, board_y + s_row * SQUARE_SIZE)
+            )
+            self.screen.blit(
+                e_surf, (board_x + e_col * SQUARE_SIZE, board_y + e_row * SQUARE_SIZE)
+            )
 
         piece_map = self.board.piece_map()
         for sq, piece in piece_map.items():
             col = chess.square_file(sq)
             row = 7 - chess.square_rank(sq)
             rect = pygame.Rect(
-                col * SQUARE_SIZE, row * SQUARE_SIZE, SQUARE_SIZE, SQUARE_SIZE
+                board_x + col * SQUARE_SIZE,
+                board_y + row * SQUARE_SIZE,
+                SQUARE_SIZE,
+                SQUARE_SIZE,
             )
 
             if piece.symbol() in self.piece_images:
-                self.screen.blit(self.piece_images[piece.symbol()], rect)
+                img = self.piece_images[piece.symbol()]
+                img_rect = img.get_rect(center=rect.center)
+                self.screen.blit(img, img_rect)
             else:
                 p_color = (0, 0, 0) if piece.color == chess.BLACK else (255, 255, 255)
                 txt = self.large_font.render(piece.unicode_symbol(), True, p_color)
@@ -163,7 +231,7 @@ class VideoRenderer:
                 self.screen.blit(txt, txt_rect)
 
     def draw_ui(self):
-        panel_x = BOARD_SIZE
+        panel_x = PANEL_X
         pygame.draw.rect(
             self.screen, COLOR_BG, (panel_x, 0, PANEL_WIDTH, WINDOW_HEIGHT)
         )
@@ -186,24 +254,27 @@ class VideoRenderer:
             for line in lines:
                 surf = self.font.render(line, True, COLOR_TEXT)
                 self.screen.blit(surf, (panel_x + 20, y_off))
-                y_off += 30
+                y_off += 30 * RENDER_SCALE
 
             # Progress Bar
             bar_width = PANEL_WIDTH - 40
-            bar_height = 10
+            bar_height = 10 * RENDER_SCALE
             pygame.draw.rect(
                 self.screen, (50, 50, 50), (panel_x + 20, y_off, bar_width, bar_height)
             )
             pygame.draw.rect(
                 self.screen,
-                (0, 200, 100),
+                (72, 149, 239),
                 (panel_x + 20, y_off, bar_width * self.thinking_progress, bar_height),
             )
-            y_off += 30
+            y_off += 30 * RENDER_SCALE
 
             # Thought Box
             box_rect = pygame.Rect(
-                panel_x + 20, y_off, PANEL_WIDTH - 40, WINDOW_HEIGHT - y_off - 50
+                panel_x + 20,
+                y_off,
+                PANEL_WIDTH - 40,
+                WINDOW_HEIGHT - y_off - 50 * RENDER_SCALE,
             )
             pygame.draw.rect(self.screen, COLOR_THOUGHT_BOX, box_rect)
 
@@ -241,7 +312,7 @@ class VideoRenderer:
         for codec in codecs:
             fourcc = fourcc_fn(*codec)
             temp_out = cv2.VideoWriter(
-                self.output_file, fourcc, FPS, (WINDOW_WIDTH, WINDOW_HEIGHT)
+                self.output_file, fourcc, FPS, (OUTPUT_WIDTH, OUTPUT_HEIGHT)
             )
             if temp_out.isOpened():
                 out = temp_out
@@ -264,7 +335,9 @@ class VideoRenderer:
                     virtual_time += 1.0 / FPS
                     self.thinking_progress = min(1.0, virtual_time / total_duration)
 
-                    full_text = self.current_log.get("thought", "")
+                    full_text = self._sanitize_thought(
+                        self.current_log.get("thought", "")
+                    )
                     chars_to_show = int(len(full_text) * self.thinking_progress)
                     self.displayed_thought = full_text[:chars_to_show]
 
@@ -292,6 +365,9 @@ class VideoRenderer:
                 view = pygame.surfarray.array3d(self.screen)
                 view = view.transpose([1, 0, 2])
                 frame = cv2.cvtColor(view, cv2.COLOR_RGB2BGR)
+                frame = cv2.resize(
+                    frame, (OUTPUT_WIDTH, OUTPUT_HEIGHT), interpolation=cv2.INTER_AREA
+                )
                 out.write(frame)
 
                 if self.current_move_idx % 5 == 0 and virtual_time < 0.1:
