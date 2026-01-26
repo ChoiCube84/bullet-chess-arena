@@ -2,26 +2,6 @@
   "RandomBot": {
     "type": "random"
   },
-  "ChessGPT-3B": {
-    "type": "chessgpt",
-    "model_id": "models/chessgpt-chat-v1.Q4_K.gguf",
-    "device": "cpu",
-    "prompt_style": "react"
-  },
-  "Llama-3.2-3B-Hybrid": {
-    "type": "llm",
-    "model": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-    "prompt_mode": "hybrid",
-    "prompt_style": "react",
-    "context_window": 4096
-  },
-  "Qwen-2.5-3B-Hybrid": {
-    "type": "llm",
-    "model": "qwen2.5-3b-instruct-q4_k_m.gguf",
-    "prompt_mode": "hybrid",
-    "prompt_style": "react",
-    "context_window": 4096
-  },
   "Llama-3.1-8B-Hybrid": {
     "type": "llm",
     "model": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
@@ -35,5 +15,47 @@
     "prompt_mode": "hybrid",
     "prompt_style": "react",
     "context_window": 4096
+  },
+  "Gemini-Pro-3": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gemini",
+    "prompt_mode": "default",
+    "prompt_style": "react"
+  },
+  "GPT-5.1": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gpt",
+    "prompt_mode": "default",
+    "prompt_style": "react"
+  },
+  "Sonnet-4.5": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "claude",
+    "prompt_mode": "default",
+    "prompt_style": "react"
+  },
+  "Gemini-Pro-3 (Reflex)": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gemini",
+    "prompt_mode": "default",
+    "prompt_style": "reflex"
+  },
+  "GPT-5.1 (Reflex)": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "gpt",
+    "prompt_mode": "default",
+    "prompt_style": "reflex"
+  },
+  "Sonnet-4.5 (Reflex)": {
+    "type": "api",
+    "api_key_env": "POSTECH_API_KEY",
+    "model_type": "claude",
+    "prompt_mode": "default",
+    "prompt_style": "reflex"
   }
 }

@@ -9,6 +9,10 @@
 
 set -euo pipefail
 
+export OMP_NUM_THREADS=6
+export OPENBLAS_NUM_THREADS=6
+export MKL_NUM_THREADS=6
+
 module purge || true
 module load cuda || true
 
@@ -39,13 +43,14 @@ export POSTECH_API_MAX_IN_FLIGHT=1
 # Prefetch local GGUF/mmproj referenced by the cluster agent registry
 python cluster_download_models.py --agents agents.cluster.json --models-dir models
 
-# "All-star battle" (cluster): use a smaller local-only roster to reliably finish <= 1 day.
-# Time control: 10+0 (10 minutes, no increment).
+# "All-star battle" (cluster): use a smaller roster tuned for <= 1 day.
+# Time control: prefer 10+0. If it risks overrunning, change to 5.0.
 python run_tournament.py \
   --data-dir "runs/${SLURM_JOB_ID:-manual}" \
   --registry-file agents.cluster.json \
   --time 10.0 \
   --rounds 1 \
-  --parallel 2 \
+  --parallel 4 \
+  --postech-api-max-in-flight 1 \
   --local-model-pool-size 2 \
   --local-model-pool-gpus "0,1"
