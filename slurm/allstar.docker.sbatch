@@ -37,6 +37,9 @@ docker pull "$DOCKER_IMAGE"
 docker run --rm --ipc=host --shm-size=8G \
   --gpus all \
   -e CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1}" \
+  -e SLURM_JOB_ID="${SLURM_JOB_ID}" \
+  -e BASE_PORT="${BASE_PORT}" \
+  -e POSTECH_API_KEY="${POSTECH_API_KEY-}" \
   -e HF_HOME=/HF \
   -e PIP_CACHE_DIR=/PIPCACHE \
   -v "$PWD":/HOME \
@@ -47,7 +50,7 @@ docker run --rm --ipc=host --shm-size=8G \
   -v "$HOME/bca_pip_cache":/PIPCACHE \
   --name "$CONTAINER_NAME" \
   "$DOCKER_IMAGE" \
-  bash -lc "
+  bash -lc "$(cat <<'EOF'
 set -euo pipefail
 
 cd /HOME
@@ -73,12 +76,11 @@ if [ ! -f /VENV/.bca_requirements_ok ]; then
 fi
 
 # Optional: if using Postech API agents
-# export POSTECH_API_KEY=...
 export POSTECH_API_MAX_IN_FLIGHT=1
 
 python cluster_download_models.py --agents agents.cluster.json --models-dir /HOME/models
 
-RUN_DIR=/RUNS/${SLURM_JOB_ID}
+RUN_DIR=/RUNS/${SLURM_JOB_ID:-manual}
 mkdir -p "$RUN_DIR"
 
 python run_tournament.py \
@@ -90,6 +92,7 @@ python run_tournament.py \
   --parallel 4 \
   --postech-api-max-in-flight 1 \
   --local-model-pool-size 2 \
-  --local-model-pool-base-port $BASE_PORT \
+  --local-model-pool-base-port "${BASE_PORT}" \
   --local-model-pool-gpus '0,1'
-"
+EOF
+)"
