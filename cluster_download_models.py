@@ -89,7 +89,7 @@ def main() -> int:
         if atype == "llm":
             model = cfg.get("model")
             if isinstance(model, str) and model:
-                needed.add(model)
+                needed.add(os.path.basename(model))
         elif atype == "chessgpt":
             model_id = cfg.get("model_id")
             if isinstance(model_id, str) and model_id:
@@ -97,7 +97,7 @@ def main() -> int:
         elif atype == "vlm" and args.include_vlm:
             model = cfg.get("model")
             if isinstance(model, str) and model:
-                needed.add(model)
+                needed.add(os.path.basename(model))
             mmproj = cfg.get("mmproj_model") or cfg.get("mmproj")
             if isinstance(mmproj, str) and mmproj:
                 needed.add(os.path.basename(mmproj))
