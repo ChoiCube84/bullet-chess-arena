@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bullet-chess-arena"
+version = "0.1.0"
+description = "A reproducible arena for studying time-aware language agents through bullet chess"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+authors = [{ name = "bullet-chess-arena contributors" }]
+dependencies = [
+    "gym-bullet-chess @ git+https://github.com/ChoiCube84/gym-bullet-chess.git@18efd827a5322a38ffb462a724737dde0e1c85e6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.8",
+]
+llama-cpp = ["llama-cpp-python>=0.3.16"]
+models = ["huggingface-hub>=0.36"]
+
+[project.scripts]
+bullet-chess-arena = "bullet_chess_arena.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
