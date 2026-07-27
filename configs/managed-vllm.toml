@@ -1,0 +1,81 @@
+[run]
+id = "qwen-one-gpu-pair-example"
+games_path = "data/managed-vllm-games.jsonl"
+rounds = 1
+seed = 20260727
+continue_on_runner_error = false
+manage_servers = true
+
+[time_control]
+initial_seconds = 60.0
+increment_seconds = 0.0
+
+[resources]
+max_gpus_per_model = 2
+require_disjoint_opponents = true
+
+[[openings]]
+name = "start"
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+[[agents]]
+name = "qwen35-9b-time-aware"
+model_id = "Qwen/Qwen3.5-9B"
+backend = "local_chat"
+harness = "vision_time_aware"
+modality = "vision"
+gpu_devices = [0]
+
+[agents.backend_options]
+endpoint = "http://127.0.0.1:8001/v1"
+timeout_seconds = 120.0
+
+[agents.harness_options]
+threshold_seconds = 10.0
+
+[agents.server_options]
+command = [
+  "vllm", "serve", "models/downloaded/qwen3.5-9b",
+  "--served-model-name", "Qwen/Qwen3.5-9B",
+  "--host", "127.0.0.1",
+  "--port", "8001",
+  "--tensor-parallel-size", "1",
+  "--max-model-len", "8192",
+  "--gpu-memory-utilization", "0.85",
+]
+health_path = "/v1/models"
+startup_timeout_seconds = 600
+shutdown_timeout_seconds = 30
+log_path = "data/server-logs/qwen35-9b.log"
+
+[[agents]]
+name = "qwen3-8b-react"
+model_id = "Qwen/Qwen3-8B"
+backend = "local_chat"
+harness = "react"
+modality = "text"
+gpu_devices = [1]
+
+[agents.backend_options]
+endpoint = "http://127.0.0.1:8002/v1"
+timeout_seconds = 120.0
+
+[agents.harness_options]
+max_tokens = 96
+temperature = 0.0
+max_thought_words = 32
+
+[agents.server_options]
+command = [
+  "vllm", "serve", "models/downloaded/qwen3-8b",
+  "--served-model-name", "Qwen/Qwen3-8B",
+  "--host", "127.0.0.1",
+  "--port", "8002",
+  "--tensor-parallel-size", "1",
+  "--max-model-len", "8192",
+  "--gpu-memory-utilization", "0.85",
+]
+health_path = "/v1/models"
+startup_timeout_seconds = 600
+shutdown_timeout_seconds = 30
+log_path = "data/server-logs/qwen3-8b.log"

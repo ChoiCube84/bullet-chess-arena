@@ -1,0 +1,52 @@
+[run]
+id = "replace-with-stable-run-id"
+games_path = "data/games.jsonl"
+rounds = 1
+seed = 20260727
+continue_on_runner_error = false
+
+[time_control]
+initial_seconds = 60.0
+increment_seconds = 0.0
+
+[resources]
+max_gpus_per_model = 2
+require_disjoint_opponents = true
+
+[[openings]]
+name = "start"
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+# Start local open-weight model servers separately. These endpoints are
+# placeholders and configuration validation does not contact them.
+[[agents]]
+name = "local-model-a-react"
+model_id = "replace-with-open-weight-model-a"
+backend = "local_chat"
+harness = "react"
+modality = "text"
+gpu_devices = [0]
+
+[agents.backend_options]
+endpoint = "http://127.0.0.1:8001/v1"
+timeout_seconds = 120.0
+
+[agents.harness_options]
+max_tokens = 96
+temperature = 0.0
+max_thought_words = 32
+
+[[agents]]
+name = "local-model-b-time-aware"
+model_id = "replace-with-open-weight-model-b"
+backend = "local_chat"
+harness = "time_aware"
+modality = "text"
+gpu_devices = [1]
+
+[agents.backend_options]
+endpoint = "http://127.0.0.1:8002/v1"
+timeout_seconds = 120.0
+
+[agents.harness_options]
+threshold_seconds = 10.0

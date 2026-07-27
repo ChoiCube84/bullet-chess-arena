@@ -1,133 +1,160 @@
 # Bullet Chess Arena
 
-A robust benchmarking platform for LLM-based chess agents under real-time constraints. This project allows you to pit various Large Language Models (LLMs) against each other in **Bullet Chess** (e.g., 1+0, 10+0) to evaluate not just their move quality, but their ability to manage time and reason efficiently.
+Bullet Chess Arena is a research runner for measuring whether language agents
+can trade move quality against the real time consumed by inference, tool use,
+and output handling.
 
-This repository uses the [gym-bullet-chess](https://github.com/ChoiCube84/gym-bullet-chess) environment.
+The arena contains no chess engine and does not provide engine advice to an
+agent. Chess rules, clocks, observations, and outcomes come from the renewed
+[`gym-bullet-chess`](https://github.com/ChoiCube84/gym-bullet-chess)
+environment. Elo is derived from append-only game records rather than treated
+as the source of truth.
 
-## Features
+## Design
 
-*   **Round-Robin League**: Automated tournament system where every agent plays every other agent.
-*   **Diverse Agent Support**:
-    *   **Local LLMs**: Llama-3, Qwen-2.5, etc. (via `llama-cpp-python`).
-    *   **Specialized Models**: ChessGPT-3B (GGUF).
-    *   **APIs**: OpenAI (GPT-4/5), Anthropic (Claude-3), Google (Gemini-Pro) via Postech API.
-    *   **Vision Models (VLM)**: LLaVA (sees the board image).
-*   **Time Management**: Agents must track their own clock. If they think too long, they lose on time.
-*   **Video Replays**: Automatically generates MP4 videos of every match, visualizing the board, clock, and the agent's internal "thought" process.
-*   **ELO Rating**: Tracks and updates ELO ratings across tournament rounds.
+```text
+ModelBackend -> Harness -> Agent
+                         |
+Scheduler -> MatchRunner -> gym-bullet-chess
+                         |
+                    JSONL GameStore -> Elo replay
+```
 
-## Installation
+- A backend runs an open-weight model locally.
+- A harness defines how a position becomes a prompt and how a response becomes
+  an action. ReAct, Reflex, time-aware switching, vision ReAct, and a
+  vision-to-reflex time-aware harness are built in.
+- `MatchRunner` measures only agent-side work with `perf_counter_ns()` and calls
+  `step_timed()`.
+- Invalid output is submitted as an illegal action and loses the game. It is
+  never replaced by a random legal move.
+- Games are sequential by default. Paired games exchange colors while keeping
+  the opening and seed fixed.
+- Ratings are separated by time control and can be rebuilt from raw JSONL.
 
-1.  **Clone and Setup Environment**:
-    ```bash
-    git clone https://github.com/ChoiCube84/bullet-chess-arena.git
-    cd bullet-chess-arena
-    python -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
-    ```
+## Development install
 
-2.  **Download Models & Assets**:
-    Use the utility script to download necessary GGUF models and board assets.
-    ```bash
-    # Download everything (Assets + ChessGPT + Local LLMs + VLMs)
-    python download_all.py --all
-
-    # Or download specific components
-    python download_all.py --assets      # Board images (Required for video/VLM)
-    python download_all.py --chessgpt    # ChessGPT-3B
-    ```
-
-### Cluster: Download Only What agents.json References
-
-If you're running on a cluster and want to prefetch just the GGUF/mmproj files referenced by `agents.json`:
+The source of truth for the renewed environment may be the sibling repository,
+even when PyPI still contains an older release:
 
 ```bash
-# Show what would be downloaded
-python cluster_download_models.py --dry-run
-
-# Download into a shared models directory
-python cluster_download_models.py --models-dir models
-
-# Include VLM assets (only if your agents.json references them)
-python cluster_download_models.py --include-vlm --models-dir models
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ../gym-bullet-chess
+python -m pip install -e ".[dev]" --no-deps
 ```
 
-## Configuration
+For an isolated install, the project metadata pins the exact Git commit
+`18efd827a5322a38ffb462a724737dde0e1c85e6`.
 
-Define your agents in `agents.json`. The system auto-generates a default one if missing.
+## Models
 
-**Example `agents.json`**:
-```json
-{
-  "RandomBot": {
-    "type": "random"
-  },
-  "ChessGPT-3B": {
-    "type": "chessgpt",
-    "model_id": "models/chessgpt-chat-v1.Q4_K.gguf",
-    "device": "cpu"
-  },
-  "Llama-3.2-Hybrid": {
-    "type": "llm",
-    "model": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-    "prompt_mode": "hybrid", 
-    "context_window": 4096
-  },
-  "Gemini-Pro-3": {
-    "type": "api",
-    "api_key_env": "POSTECH_API_KEY",
-    "model_type": "gemini"
-  }
-}
-```
+The curated catalog in `models/catalog.toml` is dated 2026-07-27. It contains
+only open-weight models and never recommends more than two 48 GB GPUs for one
+model:
 
-**Prompt Modes** (for Local/API LLMs):
-*   `"default"`: Standard ReAct prompt ("Reason first...").
-*   `"fen"`: Only provides the FEN string.
-*   `"ascii"`: Provides an ASCII representation of the board.
-*   `"hybrid"`: Provides both FEN and ASCII board.
+| Preset | Input capability | Starting allocation |
+| --- | --- | ---: |
+| Qwen3.5-9B | text + vision | 1 GPU |
+| Qwen3.6-27B | text + vision | 2 GPUs |
+| Qwen3.6-35B-A3B | text + vision, MoE | 2 GPUs |
+| Qwen3-VL-8B-Instruct | text + vision | 1 GPU |
+| Qwen3-8B | text | 1 GPU |
+| Mistral Small 3.1 24B | text + vision | 2 GPUs |
+| DeepSeek-R1-Distill-Qwen-14B | text | 1 GPU |
+| DeepSeek-R1-Distill-Qwen-32B | text | 2 GPUs |
+| Gemma 3 12B IT | text + vision | 1 GPU |
 
-## Usage
+These allocations are conservative engineering starting points for BF16 and
+an 8K context on A6000 48 GB cards, not measured guarantees. KV cache, engine
+version, quantization, and concurrency change peak memory. Run a one-game
+preflight and inspect GPU memory before a tournament.
 
-### Run a Tournament (League)
-
-Run a round-robin league where every defined agent plays every other agent.
+Catalog inspection and explicit, revision-pinned downloads are separate from
+running a game:
 
 ```bash
-# Run 10 rounds (each pair plays 20 games), 10-minute time control, with video recording
-export POSTECH_API_KEY="your_key_here"  # If using API agents
-python run_tournament.py --rounds 10 --time 10.0 --video
+python -m pip install -e ".[models]"
+bullet-chess-arena catalog
+bullet-chess-arena download-models \
+  --model qwen3.5-9b --model qwen3-8b
+bullet-chess-arena verify-models
 ```
 
-**Arguments**:
-*   `--rounds N`: Number of full league cycles.
-*   `--time N`: Time control in minutes (default: 1.0).
-*   `--video`: Enable MP4 video generation for all matches.
-*   `--keep-ratings`: Don't reset ELO ratings (continue from previous run).
-*   `--leaderboard`: Show current standings and exit.
+The download command resolves the repository commit and writes SHA-256 hashes
+for every local file to `models/models.lock.json`. The arena never downloads a
+model implicitly during a game.
 
-### Run a Single Match (CLI)
+## Running without Slurm
 
-For quick testing or specific matchups without the tournament overhead.
+There are two supported process modes.
+
+For model servers already started by the user or another cluster facility,
+copy `configs/example.toml`, set the OpenAI-compatible endpoints, and run:
 
 ```bash
-# ChessGPT (White) vs Random (Black)
-python main.py --white chessgpt --black random --time 1.0
-
-# API Agent vs Local LLM
-python main.py --white api --white-api-model gpt --black llm --black-model "Llama-3.2-..."
+bullet-chess-arena validate-config --config configs/example.toml
+bullet-chess-arena run --config configs/example.toml
+bullet-chess-arena leaderboard --games data/games.jsonl
 ```
 
-## Output
+For a cluster with no scheduler, install vLLM in the cluster environment,
+download the selected models, review the device numbers and commands in
+`configs/managed-vllm.toml`, then run:
 
-*   **`data/history.jsonl`**: Log of all match results.
-*   **`data/ratings.json`**: Current ELO ratings and stats.
-*   **`data/videos/`**: MP4 replays of matches.
-*   **`match_*.json`**: Detailed transcripts of the most recent matches (saved in root or data dir).
+```bash
+bullet-chess-arena validate-config --config configs/managed-vllm.toml
+bullet-chess-arena run --config configs/managed-vllm.toml
+```
 
-## License
+With `manage_servers = true`, the arena:
 
-GNU General Public License v3.0 (GPL-3.0). See `LICENSE` file.
+1. starts only the two servers participating in the current color-paired
+   matchup;
+2. gives each process its configured `CUDA_VISIBLE_DEVICES` value;
+3. waits for the loopback health endpoint before starting either game;
+4. preserves server logs under `data/server-logs/`; and
+5. terminates owned process groups after the paired games or after an error.
 
-This project relies on `python-chess` and `gym-bullet-chess`, which are GPL-licensed.
+No Slurm command or daemon is involved. Opponents must have disjoint GPU lists,
+and each model is hard-limited to two GPUs. Commands are passed directly to the
+process launcher without a shell. Managed endpoints must be loopback HTTP.
+`CUDA_VISIBLE_DEVICES` is process isolation, not a cluster-wide reservation.
+Coordinate the selected physical device numbers with the cluster operator or
+the site's existing allocation mechanism before launch.
+
+
+The OpenAI-compatible backend works with locally operated vLLM, SGLang, or
+another compatible server. The direct `llama_cpp` backend supports text GGUF
+models loaded in-process; direct multimodal llama.cpp is deliberately rejected
+until its image projector and chat-template details can be recorded safely.
+
+## Harness extension
+
+Backends perform generation, harnesses own prompt/parse policy, and agents join
+the two. A new time-sense policy normally implements the `Harness` protocol and
+is registered in `AgentConfig.build_harness`; environment timing and storage do
+not need to change. `react`, `reflex`, `time_aware`, `vision_react`, and
+`vision_time_aware` are currently registered.
+
+Board PNG encoding happens inside `choose_move`, so visual preprocessing is
+charged to the acting player's clock. In `vision_time_aware`, the agent switches
+to the short text-only reflex prompt at the configured remaining-time threshold.
+## Verification scope
+
+The test suite uses scripted agents, a tiny local HTTP process, and the renewed
+gym environment. It does not download weights or initialize CUDA. A real-model
+preflight on the target cluster is still required because this development
+machine has no usable GPU.
+
+
+## Research invariants
+
+1. Inference, harness work, tool calls, network waits, and internal retries are
+   charged to the player.
+2. Arena bookkeeping and persistence are not charged.
+3. `info["outcome"]`, not reward, determines the result.
+4. Raw games and move traces are immutable evidence; Elo is reproducible
+   derived state.
+5. Different time controls never share an Elo pool.
+6. Participant code must not call Stockfish or another chess engine.
