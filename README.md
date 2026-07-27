@@ -5,10 +5,12 @@ can trade move quality against the real time consumed by inference, tool use,
 and output handling.
 
 The arena contains no chess engine and does not provide engine advice to an
-agent. Chess rules, clocks, observations, and outcomes come from the renewed
-[`gym-bullet-chess`](https://github.com/ChoiCube84/gym-bullet-chess)
-environment. Elo is derived from append-only game records rather than treated
-as the source of truth.
+agent. Chess rules, clocks, observations, and outcomes come from
+[`gym-bullet-chess 0.1.0`](https://pypi.org/project/gym-bullet-chess/0.1.0/).
+Its source is maintained in the
+[`gym-bullet-chess` repository](https://github.com/ChoiCube84/gym-bullet-chess).
+Elo is derived from append-only game records rather than treated as the source
+of truth.
 
 ## Design
 
@@ -34,18 +36,18 @@ Scheduler -> MatchRunner -> gym-bullet-chess
 
 ## Development install
 
-The source of truth for the renewed environment may be the sibling repository,
-even when PyPI still contains an older release:
+The renewed environment is installed from PyPI; a sibling repository checkout
+is not required:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ../gym-bullet-chess
-python -m pip install -e ".[dev]" --no-deps
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
 ```
 
-For an isolated install, the project metadata pins the exact Git commit
-`18efd827a5322a38ffb462a724737dde0e1c85e6`.
+The project metadata pins `gym-bullet-chess==0.1.0` for reproducible
+environment behavior.
 
 ## Models
 
